@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "name": "after-action-report",
+      "title": "Разбор итогов и инцидентов",
+      "category": "quality",
+      "path": "skills/quality/after-action-report",
+      "sourceFolder": "after-action-report",
+      "files": [
+        "LICENSE",
+        "SKILL.md"
+      ],
+      "origin": "adapted",
+      "upstream": "https://github.com/rampstackco/claude-skills/tree/main/skills/after-action-report",
+      "license": "MIT"
+    },
+    {
+      "name": "design-system",
+      "title": "Общая дизайн-система",
+      "category": "design",
+      "path": "skills/design/design-system",
+      "sourceFolder": "design-system",
+      "files": [
+        "LICENSE",
+        "SKILL.md"
+      ],
+      "origin": "adapted",
+      "upstream": "https://github.com/rampstackco/claude-skills/tree/main/skills/design-system",
+      "license": "MIT"
+    },
+    {
+      "name": "feature-flagging",
+      "title": "Флаги функций и управляемый выпуск",
+      "category": "development",
+      "path": "skills/development/feature-flagging",
+      "sourceFolder": "feature-flagging",
+      "files": [
+        "LICENSE",
+        "SKILL.md"
+      ],
+      "origin": "adapted",
+      "upstream": "https://github.com/rampstackco/claude-skills/tree/main/skills/feature-flagging",
+      "license": "MIT"
+    },
+    {
+      "name": "qa-testing",
+      "title": "Проверка веб-интерфейсов",
+      "category": "quality",
+      "path": "skills/quality/qa-testing",
+      "sourceFolder": "qa-testing",
+      "files": [
+        "LICENSE",
+        "SKILL.md"
+      ],
+      "origin": "adapted",
+      "upstream": "https://github.com/rampstackco/claude-skills/tree/main/skills/qa-testing",
+      "license": "MIT"
+    }
+  ]
+}
