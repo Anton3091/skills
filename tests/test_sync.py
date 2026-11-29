@@ -78,6 +78,40 @@ class SyncTests(unittest.TestCase):
             manage.sync(self.root, self.source, True)
         self.assertEqual((moved / "one/SKILL.md").read_text(), "original\n")
 
+    def test_shared_skills_and_different_installed_folder_name(self):
+        shared = Path(self.temp.name) / "shared"
+        shared.mkdir()
+        (self.source / "two").rename(shared / "installed-two")
+        (shared / "installed-two/SKILL.md").write_text("shared update\n")
+        self.entries[1].update(sourceScope="agents", sourceFolder="installed-two")
+        (self.root / "catalog.json").write_text(json.dumps({"schemaVersion": 1, "skills": self.entries}))
+        self.assertEqual(manage.sync(self.root, self.source, True, shared), 0)
+        self.assertEqual(self.target("two").read_text(), "shared update\n")
+
+    def test_binary_resource_is_copied_only_when_listed_as_binary(self):
+        source = self.source / "two/image.png"
+        target = self.root / "skills/quality/two/image.png"
+        source.write_bytes(b"\x89PNG\0new")
+        target.write_bytes(b"\x89PNG\0old")
+        self.entries[1]["files"].append("image.png")
+        (self.root / "catalog.json").write_text(json.dumps({"schemaVersion": 1, "skills": self.entries}))
+        with self.assertRaises(UnicodeError):
+            manage.sync(self.root, self.source, True)
+        self.assertEqual(target.read_bytes(), b"\x89PNG\0old")
+        self.entries[1]["binaryFiles"] = ["image.png"]
+        (self.root / "catalog.json").write_text(json.dumps({"schemaVersion": 1, "skills": self.entries}))
+        self.assertEqual(manage.sync(self.root, self.source, True), 0)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+
+    def test_package_attribution_is_preserved_during_sync(self):
+        attribution = self.root / "skills/quality/two/UPSTREAM.md"
+        attribution.write_text("Original author and license\n")
+        self.entries[1]["packageFiles"] = ["UPSTREAM.md"]
+        (self.root / "catalog.json").write_text(json.dumps({"schemaVersion": 1, "skills": self.entries}))
+        (self.source / "two/SKILL.md").write_text("changed\n")
+        self.assertEqual(manage.sync(self.root, self.source, True), 0)
+        self.assertEqual(attribution.read_text(), "Original author and license\n")
+
 
 if __name__ == "__main__":
     unittest.main()

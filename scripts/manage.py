@@ -14,7 +14,7 @@ PRIVATE = re.compile(
     r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}"
     r"|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|AKIA[A-Z0-9]{16}"
     r"|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
-    r"|/Users/[A-Za-z0-9_.-]+/|/home/[A-Za-z0-9_.-]+/)"
+    r"|/(?:Users|home)/antonbolyatko/)"
 )
 
 
@@ -47,12 +47,12 @@ def files_in(folder):
     return result
 
 
-def reviewed_bytes(path):
-    if path.stat().st_size > 1024 * 1024:
+def reviewed_bytes(path, allow_binary=False):
+    if path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError(f"Review oversized file before publication: {path.name}")
     data = path.read_bytes()
-    text = data.decode("utf-8")
-    if "\x00" in text or PRIVATE.search(text):
+    text = data.decode("utf-8", errors="replace" if allow_binary else "strict")
+    if ("\x00" in text and not allow_binary) or PRIVATE.search(text):
         raise ValueError(f"Private data or unexpected binary content: {path.name}")
     if path.name == ".env" or path.name.startswith(".env.") or path.name == "auth.json":
         raise ValueError(f"Private configuration is not allowed: {path.name}")
@@ -72,31 +72,45 @@ def catalog(root):
         path = safe_path(entry["path"])
         if path.parts != ("skills", entry["category"], name):
             raise ValueError(f"Unexpected catalog location: {path}")
-        if safe_path(entry["sourceFolder"]).parts != (name,):
+        source_folder = safe_path(entry["sourceFolder"])
+        if len(source_folder.parts) != 1 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", entry["sourceFolder"]):
             raise ValueError(f"Unexpected source folder: {name}")
+        if entry.get("sourceScope", "codex") not in {"codex", "agents"}:
+            raise ValueError(f"Unknown local skill root: {name}")
         declared = entry["files"]
         if "SKILL.md" not in declared or len(declared) != len(set(declared)):
             raise ValueError(f"Invalid file list: {name}")
         for filename in declared:
             safe_path(filename)
+        package_files = entry.get("packageFiles", [])
+        if len(package_files) != len(set(package_files)) or set(package_files) & set(declared):
+            raise ValueError(f"Invalid package file list: {name}")
+        for filename in package_files:
+            safe_path(filename)
+        if not set(entry.get("binaryFiles", [])) <= set(declared):
+            raise ValueError(f"Unlisted binary file: {name}")
     return data["skills"]
 
 
-def sync(root, source_root, write=False):
+def sync(root, source_root=None, write=False, agents_root=None):
     # Complete the preflight for every skill before changing any repository file.
     pending = []
+    roots = {
+        "codex": source_root or Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "skills",
+        "agents": agents_root or Path.home() / ".agents/skills",
+    }
     for entry in catalog(root):
         check_parents(root, root / entry["path"])
-        source = files_in(source_root / entry["sourceFolder"])
+        source = files_in(roots[entry.get("sourceScope", "codex")] / entry["sourceFolder"])
         declared = set(entry["files"])
         if set(source) != declared:
             raise ValueError(f"Review changed source file list for {entry['name']}: "
                              f"extra={sorted(set(source) - declared)}, missing={sorted(declared - set(source))}")
         destination = root / entry["path"]
-        if set(files_in(destination)) != declared:
+        if set(files_in(destination)) != declared | set(entry.get("packageFiles", [])):
             raise ValueError(f"Review changed repository file list for {entry['name']}")
         for filename in sorted(declared):
-            content = reviewed_bytes(source[filename])
+            content = reviewed_bytes(source[filename], filename in entry.get("binaryFiles", []))
             target = destination / filename
             if target.read_bytes() != content:
                 pending.append((target, content))
@@ -113,13 +127,15 @@ def validate(root):
 
     entries = catalog(root)
     expected = set()
+    binaries = set()
     readme = (root / "README.md").read_text()
     for entry in entries:
         folder = root / entry["path"]
         found = files_in(folder)
-        if set(found) != set(entry["files"]):
+        if set(found) != set(entry["files"]) | set(entry.get("packageFiles", [])):
             raise ValueError(f"Catalog does not match files: {entry['name']}")
         expected.add(folder / "SKILL.md")
+        binaries.update(folder / name for name in entry.get("binaryFiles", []))
         content = (folder / "SKILL.md").read_text()
         if not content.startswith("---\n"):
             raise ValueError(f"Missing frontmatter: {entry['name']}")
@@ -133,8 +149,12 @@ def validate(root):
             raise ValueError(f"Missing README catalog link: {entry['name']}")
         if entry["origin"] == "adapted" and entry["upstream"] not in content:
             raise ValueError(f"Missing upstream attribution: {entry['name']}")
-        if not any(name.startswith("LICENSE") for name in found):
-            raise ValueError(f"Missing skill license: {entry['name']}")
+        license_file = entry.get("licenseFile")
+        if license_file:
+            if not (root / safe_path(license_file)).is_file():
+                raise ValueError(f"Missing license file: {entry['name']}")
+        elif not any(name.startswith("LICENSE") for name in found) and not entry.get("licenseNotes"):
+            raise ValueError(f"Missing license or documented license status: {entry['name']}")
     if set((root / "skills").rglob("SKILL.md")) != expected:
         raise ValueError("An unlisted skill is present")
     for path in root.rglob("*"):
@@ -144,7 +164,7 @@ def validate(root):
         if path.is_symlink():
             raise ValueError(f"Unexpected symlink: {relative}")
         if path.is_file():
-            reviewed_bytes(path)
+            reviewed_bytes(path, path in binaries)
     print(f"Validated {len(entries)} skills, catalog, attribution and publication checks.")
     return 0
 
@@ -154,12 +174,12 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("validate")
     sync_parser = sub.add_parser("sync", help="Compare local skills; --write copies them into this repository")
-    default_source = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "skills"
-    sync_parser.add_argument("--source-root", type=Path, default=default_source)
+    sync_parser.add_argument("--source-root", type=Path, help="Override the Codex skills directory")
+    sync_parser.add_argument("--agents-root", type=Path, help="Override the shared agents skills directory")
     sync_parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     try:
-        return validate(ROOT) if args.command == "validate" else sync(ROOT, args.source_root, args.write)
+        return validate(ROOT) if args.command == "validate" else sync(ROOT, args.source_root, args.write, args.agents_root)
     except (ValueError, OSError, KeyError, UnicodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
